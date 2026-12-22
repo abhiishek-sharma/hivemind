@@ -6,18 +6,18 @@
   },
   "metadata": {
     "description": "Cloud-backed persistent shared memory for AI agents powered by Deeplake",
-    "version": "0.7.167"
+    "version": "0.7.176"
   },
   "plugins": [
     {
       "name": "hivemind",
       "description": "Persistent shared memory powered by Deeplake — captures all session activity and provides cross-session, cross-agent memory search",
-      "version": "0.7.167",
+      "version": "0.7.176",
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/activeloopai/hivemind.git",
         "path": "harnesses/claude-code",
-        "sha": "1df58bc28a28145b2244bfae77f533a70e4394ef"
+        "sha": "55802fc4bdf65739bac3e3c862730dda72f6970e"
       },
       "homepage": "https://github.com/activeloopai/hivemind"
     }
