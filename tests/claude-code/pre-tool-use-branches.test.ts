@@ -529,6 +529,15 @@ describe("processPreToolUse: Bash read-shape intercepts", () => {
     expect(d?.command).not.toContain("l1");
   });
 
+  it.each(["head -n 0", "head -0", "tail -n 0"])("`%s <file>` prints no lines instead of the whole file", async (cmd) => {
+    const { api, readVirtualPathContentFn } = makeApiWith("l1\nl2\n");
+    const d = await processPreToolUse(
+      { session_id: "s", tool_name: "Bash", tool_input: { command: `${cmd} ~/.deeplake/memory/sessions/a.json` }, tool_use_id: "t" },
+      { config: BASE_CONFIG as any, createApi: vi.fn(() => api), readVirtualPathContentFn },
+    );
+    expect(d?.command).toBe("printf '%s\\n' ''");
+  });
+
   it("`wc -l <file>` returns the line count with the virtual path", async () => {
     const { api, readVirtualPathContentFn } = makeApiWith("a\nb\nc");
     const d = await processPreToolUse(

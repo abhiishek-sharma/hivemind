@@ -208,6 +208,14 @@ describe("processCodexPreToolUse: direct read (cat/head/tail/wc)", () => {
     expect(d.output).toBe("l3\nl4");
   });
 
+  it.each(["head -n 0", "head -0", "tail -n 0"])("%s <file> returns no lines instead of the whole file", async (cmd) => {
+    const d = await processCodexPreToolUse(
+      toolInput(`${cmd} ~/.deeplake/memory/sessions/a.json`),
+      { ...baseDeps(), readVirtualPathContentFn: vi.fn(async () => "l1\nl2\n") as any },
+    );
+    expect(d).toMatchObject({ action: "block", output: "" });
+  });
+
   it("tail <file> defaults to the last 10 lines", async () => {
     const d = await processCodexPreToolUse(
       toolInput("tail ~/.deeplake/memory/sessions/a.json"),

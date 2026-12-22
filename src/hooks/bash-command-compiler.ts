@@ -158,8 +158,8 @@ function parseHeadTailStage(stage: string): { lineLimit: number; fromEnd: boolea
   if (!tokens || tokens.length === 0) return null;
   const [cmd, ...rest] = tokens;
   if (cmd !== "head" && cmd !== "tail") return null;
-  // lineLimit 0 means "no limit" downstream, and `tail -n +N` means "from line N";
-  // neither can be expressed by a line window, so leave them to the real command.
+  // A segment's lineLimit 0 means "no limit", and `tail -n +N` means "from line N";
+  // neither can be compiled, so leave them to the callers' fallbacks.
   const isZeroCount = (token: string, i: number) =>
     /^-?0+$/.test(token) && (i === 0 || rest[i - 1] === "-n");
   const isFromLine = (token: string) => cmd === "tail" && /^\+\d+$/.test(token);
@@ -367,11 +367,21 @@ export function parseCompiledBashCommand(cmd: string): CompiledSegment[] | null 
   return parsed as CompiledSegment[];
 }
 
-function applyLineWindow(content: string, lineLimit: number, fromEnd: boolean): string {
-  if (lineLimit <= 0) return content;
-  // Each line keeps its own newline, so only an unterminated last line lacks one.
-  const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-  return (fromEnd ? lines.slice(-lineLimit) : lines.slice(0, lineLimit)).join("");
+/** Drop the newline that ends the last line. Whoever prints the output adds it back. */
+function stripFinalNewline(content: string): string {
+  return content.endsWith("\n") ? content.slice(0, -1) : content;
+}
+
+/**
+ * The first (or, with `fromEnd`, last) `lineLimit` lines of `content`, without a
+ * final newline. A null limit returns `content` as it is; 0 selects no lines.
+ */
+export function applyLineWindow(content: string, lineLimit: number | null, fromEnd: boolean): string {
+  if (lineLimit === null) return content;
+  if (lineLimit === 0) return "";
+  // The final newline ends the last line; it does not start another one.
+  const lines = stripFinalNewline(content).split("\n");
+  return (fromEnd ? lines.slice(-lineLimit) : lines.slice(0, lineLimit)).join("\n");
 }
 
 function countLines(content: string): number {
@@ -465,7 +475,9 @@ export async function executeCompiledBashCommand(
       if (segment.countLines) {
         outputs.push(`${countLines(combined)} ${segment.paths[0]}`);
       } else {
-        outputs.push(applyLineWindow(combined, segment.lineLimit, segment.fromEnd));
+        outputs.push(segment.lineLimit > 0
+          ? applyLineWindow(combined, segment.lineLimit, segment.fromEnd)
+          : stripFinalNewline(combined));
       }
       continue;
     }

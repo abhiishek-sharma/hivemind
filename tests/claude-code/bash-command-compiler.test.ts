@@ -311,15 +311,19 @@ describe("bash-command-compiler execution", () => {
       cmd,
       { readVirtualPathContentsFn: vi.fn(async () => new Map([["/f", content]])) as any },
     );
-    expect(await run("tail -n 2 /f", "a\nb\nc\nd\n")).toBe("c\nd\n");
+    // The caller prints the output with a newline after it, so the output never ends the last line itself
+    expect(await run("tail -n 2 /f", "a\nb\nc\nd\n")).toBe("c\nd");
     expect(await run("tail -n 2 /f", "a\nb\nc\nd")).toBe("c\nd");
-    expect(await run("cat /f | tail -2", "a\nb\nc\nd\n")).toBe("c\nd\n");
-    expect(await run("head -n 2 /f", "a\nb\nc\nd\n")).toBe("a\nb\n");
-    // head keeps the newline of the last line it selects, even when the file's own last line has none
-    expect(await run("head -n 2 /f", "a\nb\nc\nd")).toBe("a\nb\n");
+    expect(await run("cat /f | tail -2", "a\nb\nc\nd\n")).toBe("c\nd");
+    expect(await run("head -n 2 /f", "a\nb\nc\nd\n")).toBe("a\nb");
+    expect(await run("head -n 2 /f", "a\nb\nc\nd")).toBe("a\nb");
     expect(await run("head -n 9 /f", "a\nb")).toBe("a\nb");
-    expect(await run("tail -n 2 /f", "a\n\n")).toBe("a\n\n");
+    expect(await run("tail -n 2 /f", "a\n\n")).toBe("a\n");
     expect(await run("head -n 2 /f", "")).toBe("");
+    // A segment that follows starts on the next line, with no blank line between
+    expect(await run("head -n 2 /f; echo ok", "a\nb\nc\n")).toBe("a\nb\nok");
+    expect(await run("tail -n 1 /f && echo ok", "a\nb\n")).toBe("b\nok");
+    expect(await run("cat /f; echo ok", "a\nb\n")).toBe("a\nb\nok");
   });
 
   it("returns null when a required path is missing", async () => {
