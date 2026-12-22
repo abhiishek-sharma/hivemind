@@ -236,7 +236,8 @@ export async function processCodexPreToolUse(
         readVirtualPathContentsFn: async (_api, _memoryTable, _sessionsTable, cachePaths) => readVirtualPathContentsWithCache(cachePaths),
       });
       if (compiled !== null) {
-        return { action: "block", output: compiled, rewrittenCommand: rewritten };
+        // Codex shows the output as the reason for the block, so never leave it empty.
+        return { action: "block", output: compiled || "(done)", rewrittenCommand: rewritten };
       }
 
       let virtualPath: string | null = null;

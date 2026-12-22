@@ -209,12 +209,12 @@ describe("processCodexPreToolUse: direct read (cat/head/tail/wc)", () => {
   });
 
   it.each([
-    ["head -n 0", ""],
-    ["head -0", ""],
-    ["tail -n 0", ""],
+    ["head -n 0", "(done)"],
+    ["head -0", "(done)"],
+    ["tail -n 0", "(done)"],
     ["tail -n +2", "  l2\n"],
     ["cat", "l1\n  l2\n"],
-  ])("%s <file> returns exactly what the command prints", async (cmd, output) => {
+  ])("%s <file> returns what the command prints, or (done) for nothing", async (cmd, output) => {
     const d = await processCodexPreToolUse(
       toolInput(`${cmd} ~/.deeplake/memory/sessions/a.json`),
       { ...baseDeps(), readVirtualPathContentsFn: vi.fn(async () => new Map([["/sessions/a.json", "l1\n  l2\n"]])) as any },

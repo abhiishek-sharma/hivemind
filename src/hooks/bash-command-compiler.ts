@@ -167,6 +167,8 @@ function parseHeadTailStage(stage: string): ({ lineLimit: number; fromEnd: boole
   if (!tokens || tokens.length === 0) return null;
   const [cmd, ...rest] = tokens;
   if (cmd !== "head" && cmd !== "tail") return null;
+  // At most one file may follow the count. Several files need headers, so leave those to the shell.
+  if (rest.length > (rest[0] === "-n" ? 3 : 2)) return null;
   if (rest[0] === "-n" && cmd === "tail" && /^\+\d+$/.test(rest[1] ?? "")) {
     return { lineLimit: 0, fromEnd: false, fromLine: Math.max(1, Number(rest[1])) };
   }

@@ -244,6 +244,10 @@ describe("bash-command-compiler parsing", () => {
     expect(parseCompiledSegment("cat /a /b | wc -l")).toBeNull();
     expect(parseCompiledSegment("cat /a | head -n nope")).toBeNull();
     expect(parseCompiledSegment("head -n nope /a")).toBeNull();
+    // Several files print a header each, which is not compiled
+    expect(parseCompiledSegment("tail -n +2 /a /b")).toBeNull();
+    expect(parseCompiledSegment("head -n 0 /a /b")).toBeNull();
+    expect(parseCompiledSegment("head -0 /a /b")).toBeNull();
     expect(parseCompiledSegment("head -n 2")).toBeNull();
     expect(parseCompiledSegment("wc -l")).toBeNull();
     expect(parseCompiledSegment("find")).toBeNull();
