@@ -248,6 +248,8 @@ describe("bash-command-compiler parsing", () => {
     expect(parseCompiledSegment("tail -n +2 /a /b")).toBeNull();
     expect(parseCompiledSegment("head -n 0 /a /b")).toBeNull();
     expect(parseCompiledSegment("head -0 /a /b")).toBeNull();
+    expect(parseCompiledSegment("tail -n +2 /{a,b}")).toBeNull();
+    expect(parseCompiledSegment("head -n 3 /note{1..2}.md")).toBeNull();
     expect(parseCompiledSegment("head -n 2")).toBeNull();
     expect(parseCompiledSegment("wc -l")).toBeNull();
     expect(parseCompiledSegment("find")).toBeNull();

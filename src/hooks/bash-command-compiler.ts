@@ -285,9 +285,12 @@ export function parseCompiledSegment(segment: string): CompiledSegment | null {
     ) return null;
     const path = headTokens[headTokens.length - 1];
     if (path === "head" || path === "tail" || path === "-n") return null;
+    // Braces can name several files too, and those get headers and a window each.
+    const paths = expandBraceToken(path);
+    if (paths.length > 1) return null;
     return {
       kind: "cat",
-      paths: expandBraceToken(path),
+      paths,
       ...parsed,
       countLines: false,
       ignoreMissing,
