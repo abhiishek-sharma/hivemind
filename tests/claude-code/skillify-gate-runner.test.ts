@@ -226,3 +226,39 @@ describe("runGate dispatch", () => {
     }
   });
 });
+
+describe("buildArgs — noTools (prompt holds text that teammates wrote)", () => {
+  it("claude: empty tool list and no user MCP, never bypassPermissions", () => {
+    const args = buildArgs("claude_code", "P", { agent: "claude_code", prompt: "P", noTools: true, grants: { allowedTools: ["Write"] } });
+    const i = args.indexOf("--tools");
+    expect(args[i + 1]).toBe("");
+    expect(args).toContain("--strict-mcp-config");
+    expect(args.join(" ")).not.toMatch(/bypassPermissions|allowedTools/);
+  });
+
+  it("codex: read-only sandbox, never the bypass flag", () => {
+    const args = buildArgs("codex", "P", { agent: "codex", prompt: "P", noTools: true });
+    expect(args).toEqual(["exec", "--skip-git-repo-check", "-s", "read-only", "P"]);
+  });
+
+  it("cursor: ask mode, never --force", () => {
+    const args = buildArgs("cursor", "P", { agent: "cursor", prompt: "P", noTools: true });
+    expect(args).not.toContain("--force");
+    expect(args).toEqual(expect.arrayContaining(["--mode", "ask", "--trust"]));
+    expect(args[args.length - 1]).toBe("P");
+  });
+
+  it("hermes: only the todo toolset, never --yolo", () => {
+    const args = buildArgs("hermes", "P", { agent: "hermes", prompt: "P", noTools: true });
+    expect(args).not.toContain("--yolo");
+    expect(args.slice(args.indexOf("-t"), args.indexOf("-t") + 2)).toEqual(["-t", "todo"]);
+  });
+
+  it("pi: --no-tools", () => {
+    expect(buildArgs("pi", "P", { agent: "pi", prompt: "P", noTools: true })).toContain("--no-tools");
+  });
+
+  it("without noTools the argv is unchanged", () => {
+    expect(buildArgs("codex", "P", { agent: "codex", prompt: "P" })).toEqual(["exec", "--dangerously-bypass-approvals-and-sandbox", "P"]);
+  });
+});
