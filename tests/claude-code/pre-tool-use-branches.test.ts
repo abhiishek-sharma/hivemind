@@ -530,12 +530,23 @@ describe("processPreToolUse: Bash read-shape intercepts", () => {
   });
 
   it.each(["head -n 0", "head -0", "tail -n 0"])("`%s <file>` prints no lines instead of the whole file", async (cmd) => {
-    const { api, readVirtualPathContentFn } = makeApiWith("l1\nl2\n");
+    const { api } = makeApiWith("l1\nl2\n");
+    const readVirtualPathContentsFn = vi.fn(async () => new Map([["/sessions/a.json", "l1\nl2\n"]])) as any;
     const d = await processPreToolUse(
       { session_id: "s", tool_name: "Bash", tool_input: { command: `${cmd} ~/.deeplake/memory/sessions/a.json` }, tool_use_id: "t" },
-      { config: BASE_CONFIG as any, createApi: vi.fn(() => api), readVirtualPathContentFn },
+      { config: BASE_CONFIG as any, createApi: vi.fn(() => api), readVirtualPathContentsFn },
     );
-    expect(d?.command).toBe("printf '%s\\n' ''");
+    expect(d?.command).toBe("printf ''");
+  });
+
+  it("prints file content with the newline it ends with, and no second one", async () => {
+    const { api } = makeApiWith("l1\nl2\n");
+    const readVirtualPathContentsFn = vi.fn(async () => new Map([["/sessions/a.json", "l1\nl2\n"]])) as any;
+    const d = await processPreToolUse(
+      { session_id: "s", tool_name: "Bash", tool_input: { command: "cat ~/.deeplake/memory/sessions/a.json" }, tool_use_id: "t" },
+      { config: BASE_CONFIG as any, createApi: vi.fn(() => api), readVirtualPathContentsFn },
+    );
+    expect(d?.command).toBe("printf '%s\\n' 'l1\nl2'");
   });
 
   it("`wc -l <file>` returns the line count with the virtual path", async () => {

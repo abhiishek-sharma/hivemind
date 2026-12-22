@@ -11,13 +11,22 @@ import {
 
 type VirtualRow = Record<string, unknown>;
 
+/**
+ * Head/tail selections that a line limit can't express: `noLines` for a zero count
+ * (a lineLimit of 0 means "no limit") and `fromLine` for `tail -n +N`.
+ */
+interface SpecialWindow {
+  noLines?: true;
+  fromLine?: number;
+}
+
 export type CompiledSegment =
   | { kind: "echo"; text: string }
-  | { kind: "cat"; paths: string[]; lineLimit: number; fromEnd: boolean; countLines: boolean; ignoreMissing: boolean }
+  | ({ kind: "cat"; paths: string[]; lineLimit: number; fromEnd: boolean; countLines: boolean; ignoreMissing: boolean } & SpecialWindow)
   | { kind: "ls"; dirs: string[]; longFormat: boolean }
   | { kind: "find"; dir: string; pattern: string; countOnly: boolean }
-  | { kind: "find_grep"; dir: string; patterns: string[]; params: GrepParams; lineLimit: number }
-  | { kind: "grep"; params: GrepParams; lineLimit: number };
+  | { kind: "find_grep"; dir: string; patterns: string[]; params: GrepParams; lineLimit: number; noLines?: true }
+  | { kind: "grep"; params: GrepParams; lineLimit: number; noLines?: true };
 
 interface ParsedModifier {
   clean: string;
@@ -153,17 +162,19 @@ export function hasUnsupportedRedirection(segment: string): boolean {
   return false;
 }
 
-function parseHeadTailStage(stage: string): { lineLimit: number; fromEnd: boolean } | null {
+function parseHeadTailStage(stage: string): ({ lineLimit: number; fromEnd: boolean } & SpecialWindow) | null {
   const tokens = tokenizeShellWords(stage);
   if (!tokens || tokens.length === 0) return null;
   const [cmd, ...rest] = tokens;
   if (cmd !== "head" && cmd !== "tail") return null;
-  // A segment's lineLimit 0 means "no limit", and `tail -n +N` means "from line N";
-  // neither can be compiled, so leave them to the callers' fallbacks.
-  const isZeroCount = (token: string, i: number) =>
-    /^-?0+$/.test(token) && (i === 0 || rest[i - 1] === "-n");
-  const isFromLine = (token: string) => cmd === "tail" && /^\+\d+$/.test(token);
-  if (rest.some((token, i) => isZeroCount(token, i) || isFromLine(token))) return null;
+  if (rest[0] === "-n" && cmd === "tail" && /^\+\d+$/.test(rest[1] ?? "")) {
+    return { lineLimit: 0, fromEnd: false, fromLine: Math.max(1, Number(rest[1])) };
+  }
+  // `head -n -0` is the one zero that selects every line: all but the last 0.
+  const zeroCount = cmd === "tail" ? /^-?0+$/ : /^0+$/;
+  if (/^-0+$/.test(rest[0] ?? "") || (rest[0] === "-n" && zeroCount.test(rest[1] ?? ""))) {
+    return { lineLimit: 0, fromEnd: cmd === "tail", noLines: true };
+  }
   if (rest.length === 0) return { lineLimit: 10, fromEnd: cmd === "tail" };
   if (rest.length === 1) {
     const count = Number(rest[0]);
@@ -195,7 +206,9 @@ function isValidPipelineHeadTailStage(stage: string): boolean {
   if (!tokens || (tokens[0] !== "head" && tokens[0] !== "tail")) return false;
   if (tokens.length === 1) return true;
   if (tokens.length === 2) return /^-\d+$/.test(tokens[1]);
-  if (tokens.length === 3) return tokens[1] === "-n" && /^-?\d+$/.test(tokens[2]);
+  if (tokens.length === 3) {
+    return tokens[1] === "-n" && (tokens[0] === "tail" ? /^[-+]?\d+$/ : /^-?\d+$/).test(tokens[2]);
+  }
   return false;
 }
 
@@ -239,6 +252,7 @@ export function parseCompiledSegment(segment: string): CompiledSegment | null {
     if (paths.length === 0) return null;
     let lineLimit = 0;
     let fromEnd = false;
+    let special: SpecialWindow = {};
     let countLines = false;
     if (pipeline.length > 1) {
       if (pipeline.length !== 2) return null;
@@ -250,11 +264,10 @@ export function parseCompiledSegment(segment: string): CompiledSegment | null {
         if (!isValidPipelineHeadTailStage(pipeStage)) return null;
         const headTail = parseHeadTailStage(pipeStage);
         if (!headTail) return null;
-        lineLimit = headTail.lineLimit;
-        fromEnd = headTail.fromEnd;
+        ({ lineLimit, fromEnd, ...special } = headTail);
       }
     }
-    return { kind: "cat", paths, lineLimit, fromEnd, countLines, ignoreMissing };
+    return { kind: "cat", paths, lineLimit, fromEnd, ...special, countLines, ignoreMissing };
   }
 
   if (tokens[0] === "head" || tokens[0] === "tail") {
@@ -273,8 +286,7 @@ export function parseCompiledSegment(segment: string): CompiledSegment | null {
     return {
       kind: "cat",
       paths: expandBraceToken(path),
-      lineLimit: parsed.lineLimit,
-      fromEnd: parsed.fromEnd,
+      ...parsed,
       countLines: false,
       ignoreMissing,
     };
@@ -327,14 +339,16 @@ export function parseCompiledSegment(segment: string): CompiledSegment | null {
       const grepParams = parseBashGrep(grepCmd);
       if (!grepParams) return null;
       let lineLimit = 0;
+      let noLines: SpecialWindow = {};
       if (pipeline.length === 3) {
         const headStage = pipeline[2].trim();
         if (!isValidPipelineHeadTailStage(headStage)) return null;
         const headTail = parseHeadTailStage(headStage);
-        if (!headTail || headTail.fromEnd) return null;
+        if (!headTail || headTail.fromEnd || headTail.fromLine) return null;
         lineLimit = headTail.lineLimit;
+        if (headTail.noLines) noLines = { noLines: true };
       }
-      return { kind: "find_grep", dir, patterns, params: grepParams, lineLimit };
+      return { kind: "find_grep", dir, patterns, params: grepParams, lineLimit, ...noLines };
     }
 
     if (patterns.length !== 1) return null;
@@ -344,15 +358,17 @@ export function parseCompiledSegment(segment: string): CompiledSegment | null {
   const grepParams = parseBashGrep(clean);
   if (grepParams) {
     let lineLimit = 0;
+    let noLines: SpecialWindow = {};
     if (pipeline.length > 1) {
       if (pipeline.length !== 2) return null;
       const headStage = pipeline[1].trim();
       if (!isValidPipelineHeadTailStage(headStage)) return null;
       const headTail = parseHeadTailStage(headStage);
-      if (!headTail || headTail.fromEnd) return null;
+      if (!headTail || headTail.fromEnd || headTail.fromLine) return null;
       lineLimit = headTail.lineLimit;
+      if (headTail.noLines) noLines = { noLines: true };
     }
-    return { kind: "grep", params: grepParams, lineLimit };
+    return { kind: "grep", params: grepParams, lineLimit, ...noLines };
   }
 
   return null;
@@ -367,21 +383,16 @@ export function parseCompiledBashCommand(cmd: string): CompiledSegment[] | null 
   return parsed as CompiledSegment[];
 }
 
-/** Drop the newline that ends the last line. Whoever prints the output adds it back. */
-function stripFinalNewline(content: string): string {
-  return content.endsWith("\n") ? content.slice(0, -1) : content;
-}
-
-/**
- * The first (or, with `fromEnd`, last) `lineLimit` lines of `content`, without a
- * final newline. A null limit returns `content` as it is; 0 selects no lines.
- */
-export function applyLineWindow(content: string, lineLimit: number | null, fromEnd: boolean): string {
-  if (lineLimit === null) return content;
-  if (lineLimit === 0) return "";
-  // The final newline ends the last line; it does not start another one.
-  const lines = stripFinalNewline(content).split("\n");
-  return (fromEnd ? lines.slice(-lineLimit) : lines.slice(0, lineLimit)).join("\n");
+function applyLineWindow(
+  content: string,
+  { lineLimit, fromEnd, noLines, fromLine }: { lineLimit: number; fromEnd: boolean } & SpecialWindow,
+): string {
+  if (noLines) return "";
+  if (lineLimit <= 0 && !fromLine) return content;
+  // Each line keeps its own newline, so only an unterminated last line lacks one.
+  const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  if (fromLine) return lines.slice(fromLine - 1).join("");
+  return (fromEnd ? lines.slice(-lineLimit) : lines.slice(0, lineLimit)).join("");
 }
 
 function countLines(content: string): number {
@@ -454,10 +465,20 @@ export async function executeCompiledBashCommand(
     ? await listVirtualPathRowsForDirsFn(api, memoryTable, sessionsTable, listDirs)
     : new Map<string, VirtualRow[]>();
 
-  const outputs: string[] = [];
+  // What the segments before the current one printed, up to the start of its line.
+  let output = "";
+  let lineOpen = false;
+  const print = (text: string, complete = false) => {
+    if (lineOpen) output += "\n";
+    output += text;
+    // File content is complete: it brings its own newlines, and may be empty.
+    lineOpen = complete ? text !== "" && !text.endsWith("\n") : true;
+  };
   for (const segment of plan) {
+    if ((segment.kind === "grep" || segment.kind === "find_grep") && segment.noLines) continue;
+
     if (segment.kind === "echo") {
-      outputs.push(segment.text);
+      print(segment.text);
       continue;
     }
 
@@ -473,18 +494,16 @@ export async function executeCompiledBashCommand(
       }
       const combined = contents.join("");
       if (segment.countLines) {
-        outputs.push(`${countLines(combined)} ${segment.paths[0]}`);
+        print(`${countLines(combined)} ${segment.paths[0]}`);
       } else {
-        outputs.push(segment.lineLimit > 0
-          ? applyLineWindow(combined, segment.lineLimit, segment.fromEnd)
-          : stripFinalNewline(combined));
+        print(applyLineWindow(combined, segment), true);
       }
       continue;
     }
 
     if (segment.kind === "ls") {
       for (const dir of segment.dirs) {
-        outputs.push(renderDirectoryListing(dir.replace(/\/+$/, "") || "/", dirRowsMap.get(dir.replace(/\/+$/, "") || "/") ?? [], segment.longFormat));
+        print(renderDirectoryListing(dir.replace(/\/+$/, "") || "/", dirRowsMap.get(dir.replace(/\/+$/, "") || "/") ?? [], segment.longFormat));
       }
       continue;
     }
@@ -492,7 +511,7 @@ export async function executeCompiledBashCommand(
     if (segment.kind === "find") {
       const filenamePattern = sqlLike(segment.pattern).replace(/\*/g, "%").replace(/\?/g, "_");
       const paths = await findVirtualPathsFn(api, memoryTable, sessionsTable, segment.dir.replace(/\/+$/, "") || "/", filenamePattern);
-      outputs.push(segment.countOnly ? String(paths.length) : (paths.join("\n") || "(no matches)"));
+      print(segment.countOnly ? String(paths.length) : (paths.join("\n") || "(no matches)"));
       continue;
     }
 
@@ -511,7 +530,7 @@ export async function executeCompiledBashCommand(
       );
       const candidatePaths = [...new Set(candidateBatches.flat())];
       if (candidatePaths.length === 0) {
-        outputs.push("(no matches)");
+        print("(no matches)");
         continue;
       }
       const candidateContents = await readVirtualPathContentsFn(api, memoryTable, sessionsTable, candidatePaths);
@@ -524,7 +543,7 @@ export async function executeCompiledBashCommand(
         segment.params,
       );
       const limited = segment.lineLimit > 0 ? matched.slice(0, segment.lineLimit) : matched;
-      outputs.push(limited.join("\n") || "(no matches)");
+      print(limited.join("\n") || "(no matches)");
       continue;
     }
 
@@ -532,13 +551,13 @@ export async function executeCompiledBashCommand(
       const result = await handleGrepDirectFn(api, memoryTable, sessionsTable, segment.params);
       if (result === null) return null;
       if (segment.lineLimit > 0) {
-        outputs.push(result.split("\n").slice(0, segment.lineLimit).join("\n"));
+        print(result.split("\n").slice(0, segment.lineLimit).join("\n"));
       } else {
-        outputs.push(result);
+        print(result);
       }
       continue;
     }
   }
 
-  return capOutputForClaude(outputs.join("\n"), { kind: "bash" });
+  return capOutputForClaude(output, { kind: "bash" });
 }

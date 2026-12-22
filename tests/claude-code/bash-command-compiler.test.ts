@@ -244,10 +244,6 @@ describe("bash-command-compiler parsing", () => {
     expect(parseCompiledSegment("cat /a /b | wc -l")).toBeNull();
     expect(parseCompiledSegment("cat /a | head -n nope")).toBeNull();
     expect(parseCompiledSegment("head -n nope /a")).toBeNull();
-    // lineLimit 0 is the "no limit" marker and +N is "from line N": not expressible, so not compiled
-    expect(parseCompiledSegment("head -n 0 /a")).toBeNull();
-    expect(parseCompiledSegment("cat /a | head -n 0")).toBeNull();
-    expect(parseCompiledSegment("tail -n +3 /a")).toBeNull();
     expect(parseCompiledSegment("head -n 2")).toBeNull();
     expect(parseCompiledSegment("wc -l")).toBeNull();
     expect(parseCompiledSegment("find")).toBeNull();
@@ -311,19 +307,57 @@ describe("bash-command-compiler execution", () => {
       cmd,
       { readVirtualPathContentsFn: vi.fn(async () => new Map([["/f", content]])) as any },
     );
-    // The caller prints the output with a newline after it, so the output never ends the last line itself
-    expect(await run("tail -n 2 /f", "a\nb\nc\nd\n")).toBe("c\nd");
+    expect(await run("tail -n 2 /f", "a\nb\nc\nd\n")).toBe("c\nd\n");
     expect(await run("tail -n 2 /f", "a\nb\nc\nd")).toBe("c\nd");
-    expect(await run("cat /f | tail -2", "a\nb\nc\nd\n")).toBe("c\nd");
-    expect(await run("head -n 2 /f", "a\nb\nc\nd\n")).toBe("a\nb");
-    expect(await run("head -n 2 /f", "a\nb\nc\nd")).toBe("a\nb");
+    expect(await run("cat /f | tail -2", "a\nb\nc\nd\n")).toBe("c\nd\n");
+    expect(await run("head -n 2 /f", "a\nb\nc\nd\n")).toBe("a\nb\n");
+    // head keeps the newline of the last line it selects, even when the file's own last line has none
+    expect(await run("head -n 2 /f", "a\nb\nc\nd")).toBe("a\nb\n");
     expect(await run("head -n 9 /f", "a\nb")).toBe("a\nb");
-    expect(await run("tail -n 2 /f", "a\n\n")).toBe("a\n");
+    expect(await run("tail -n 2 /f", "a\n\n")).toBe("a\n\n");
     expect(await run("head -n 2 /f", "")).toBe("");
-    // A segment that follows starts on the next line, with no blank line between
+    expect(await run("cat /f", "a\nb\n")).toBe("a\nb\n");
+  });
+
+  it("selects no lines for a zero count and the rest of the file for tail -n +N", async () => {
+    const run = (cmd: string, content = "a\nb\nc\n") => executeCompiledBashCommand(
+      { query: vi.fn() } as any,
+      "memory",
+      "sessions",
+      cmd,
+      {
+        readVirtualPathContentsFn: vi.fn(async () => new Map([["/f", content]])) as any,
+        findVirtualPathsFn: vi.fn(async () => ["/f"]) as any,
+        handleGrepDirectFn: vi.fn(async () => "/f:a") as any,
+      },
+    );
+    for (const cmd of [
+      "head -n 0 /f", "head -0 /f", "tail -n 0 /f", "tail -n -0 /f", "cat /f | head -n 0",
+      "grep a /f | head -n 0", "find / -name 'f' | xargs grep a | head -n 0",
+    ]) {
+      expect(await run(cmd), cmd).toBe("");
+    }
+    // All but the last 0 lines
+    expect(await run("head -n -0 /f")).toBe("a\nb\nc\n");
+    expect(await run("tail -n +2 /f")).toBe("b\nc\n");
+    expect(await run("cat /f | tail -n +3")).toBe("c\n");
+    expect(await run("tail -n +0 /f")).toBe("a\nb\nc\n");
+    expect(await run("tail -n +9 /f")).toBe("");
+  });
+
+  it("starts each segment on its own line, with no blank line after file content", async () => {
+    const run = (cmd: string, content: string) => executeCompiledBashCommand(
+      { query: vi.fn() } as any,
+      "memory",
+      "sessions",
+      cmd,
+      { readVirtualPathContentsFn: vi.fn(async () => new Map([["/f", content]])) as any },
+    );
     expect(await run("head -n 2 /f; echo ok", "a\nb\nc\n")).toBe("a\nb\nok");
-    expect(await run("tail -n 1 /f && echo ok", "a\nb\n")).toBe("b\nok");
-    expect(await run("cat /f; echo ok", "a\nb\n")).toBe("a\nb\nok");
+    expect(await run("cat /f && echo ok", "a\nb")).toBe("a\nb\nok");
+    expect(await run("tail -n 2 /f; echo ok", "a\n\n")).toBe("a\n\nok");
+    expect(await run("head -n 0 /f; echo ok", "a\n")).toBe("ok");
+    expect(await run("echo one; cat /f; echo two", "a\n")).toBe("one\na\ntwo");
   });
 
   it("returns null when a required path is missing", async () => {

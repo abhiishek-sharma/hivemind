@@ -34,7 +34,7 @@ import { parseBashGrep, handleGrepDirect } from "../grep-direct.js";
 import { tryGraphRead } from "../../graph/graph-command.js";
 import { handleDocsVfs } from "../../docs/vfs-handler.js";
 import { makeQueryEmbedder } from "../../docs/embed.js";
-import { applyLineWindow, executeCompiledBashCommand } from "../bash-command-compiler.js";
+import { executeCompiledBashCommand } from "../bash-command-compiler.js";
 import {
   findVirtualPaths,
   readVirtualPathContents,
@@ -240,8 +240,7 @@ export async function processCodexPreToolUse(
       }
 
       let virtualPath: string | null = null;
-      // null: no head/tail asked for; -1: `wc -l`; otherwise the number of lines, 0 included.
-      let lineLimit: number | null = null;
+      let lineLimit = 0;
       let fromEnd = false;
 
       const catCmd = rewritten.replace(/\s+2>\S+/g, "").trim();
@@ -324,7 +323,13 @@ export async function processCodexPreToolUse(
           if (lineLimit === -1) {
             return { action: "block", output: `${content.split("\n").length} ${virtualPath}`, rewrittenCommand: rewritten };
           }
-          return { action: "block", output: applyLineWindow(content, lineLimit, fromEnd), rewrittenCommand: rewritten };
+          if (lineLimit > 0) {
+            const lines = content.split("\n");
+            content = fromEnd
+              ? lines.slice(-lineLimit).join("\n")
+              : lines.slice(0, lineLimit).join("\n");
+          }
+          return { action: "block", output: content, rewrittenCommand: rewritten };
         }
         // Concrete file path with no VFS row → "not found", not an unsupported
         // command. Returning the generic guidance would mislead the model into
@@ -436,7 +441,8 @@ export async function processCodexPreToolUse(
   try {
     const proc = runVfsShellFn(rewritten);
     if (proc.status === 0 || (proc.stdout && proc.stdout.trim())) {
-      const output = (proc.stdout?.trim() ?? "") || "(done)";
+      const stdout = proc.stdout ?? "";
+      const output = stdout.trim() ? stdout.replace(/\n$/, "") : "(done)";
       if (isWriteRedirect) {
         // Rewrite the host command to echo the VFS result (proofs/lean/Hivemind/Shell.lean).
         const replacementCommand = safeEchoCommand(output);

@@ -20,7 +20,7 @@ import { handleDocsVfs } from "../docs/vfs-handler.js";
 import { makeQueryEmbedder } from "../docs/embed.js";
 import { defaultGit } from "../docs/candidates.js";
 import { currentScope } from "../docs/branch-scope.js";
-import { applyLineWindow, executeCompiledBashCommand } from "./bash-command-compiler.js";
+import { executeCompiledBashCommand } from "./bash-command-compiler.js";
 import {
   findVirtualPaths,
   readVirtualPathContents,
@@ -370,7 +370,10 @@ export async function processPreToolUse(input: PreToolUseInput, deps: ClaudePreT
         readVirtualPathContentsFn: async (_api, _memoryTable, _sessionsTable, cachePaths) => readVirtualPathContentsWithCache(cachePaths),
       });
       if (compiled !== null) {
-        return buildAllowDecision(safeEchoCommand(compiled), `[DeepLake compiled] ${shellCmd}`);
+        // The echo ends its output with a newline, so leave out the one that file
+        // content already ends with, and print nothing at all for no output.
+        const command = compiled === "" ? "printf ''" : safeEchoCommand(compiled.replace(/\n$/, ""));
+        return buildAllowDecision(command, `[DeepLake compiled] ${shellCmd}`);
       }
     }
 
@@ -382,8 +385,7 @@ export async function processPreToolUse(input: PreToolUseInput, deps: ClaudePreT
     }
 
     let virtualPath: string | null = null;
-    // null: no head/tail asked for; -1: `wc -l`; otherwise the number of lines, 0 included.
-    let lineLimit: number | null = null;
+    let lineLimit = 0;
     let fromEnd = false;
     let lsDir: string | null = null;
     let longFormat = false;
@@ -514,8 +516,11 @@ export async function processPreToolUse(input: PreToolUseInput, deps: ClaudePreT
           writeCachedIndexContentFn(input.session_id, content);
         }
         if (lineLimit === -1) return buildAllowDecision(safeEchoCommand(`${content.split("\n").length} ${virtualPath}`), `[DeepLake direct] wc -l ${virtualPath}`);
-        content = applyLineWindow(content, lineLimit, fromEnd);
-        const label = lineLimit !== null ? (fromEnd ? `tail -${lineLimit}` : `head -${lineLimit}`) : "cat";
+        if (lineLimit > 0) {
+          const lines = content.split("\n");
+          content = fromEnd ? lines.slice(-lineLimit).join("\n") : lines.slice(0, lineLimit).join("\n");
+        }
+        const label = lineLimit > 0 ? (fromEnd ? `tail -${lineLimit}` : `head -${lineLimit}`) : "cat";
         // Read tool writes content to disk and Claude Code reads the file directly,
         // so no size pressure; keep full content. Bash intercepts flow through
         // Claude Code's 16 KB tool_result threshold so we cap before reaching it.

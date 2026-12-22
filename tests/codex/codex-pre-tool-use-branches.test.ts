@@ -208,12 +208,27 @@ describe("processCodexPreToolUse: direct read (cat/head/tail/wc)", () => {
     expect(d.output).toBe("l3\nl4");
   });
 
-  it.each(["head -n 0", "head -0", "tail -n 0"])("%s <file> returns no lines instead of the whole file", async (cmd) => {
+  it.each([
+    ["head -n 0", ""],
+    ["head -0", ""],
+    ["tail -n 0", ""],
+    ["tail -n +2", "  l2\n"],
+    ["cat", "l1\n  l2\n"],
+  ])("%s <file> returns exactly what the command prints", async (cmd, output) => {
     const d = await processCodexPreToolUse(
       toolInput(`${cmd} ~/.deeplake/memory/sessions/a.json`),
-      { ...baseDeps(), readVirtualPathContentFn: vi.fn(async () => "l1\nl2\n") as any },
+      { ...baseDeps(), readVirtualPathContentsFn: vi.fn(async () => new Map([["/sessions/a.json", "l1\n  l2\n"]])) as any },
     );
-    expect(d).toMatchObject({ action: "block", output: "" });
+    expect(d).toMatchObject({ action: "block", output });
+  });
+
+  it("keeps the whitespace of VFS shell output, apart from its final newline", async () => {
+    const run = (stdout: string) => processCodexPreToolUse(
+      toolInput("cat ~/.deeplake/memory/sessions/a.json | sort"),
+      { ...baseDeps(), executeCompiledBashCommandFn: vi.fn(async () => null) as any, runVfsShellFn: vi.fn(() => ({ status: 0, stdout })) as any },
+    );
+    expect(await run("  l1\nl2  \n")).toMatchObject({ action: "block", output: "  l1\nl2  " });
+    expect(await run(" \n")).toMatchObject({ action: "block", output: "(done)" });
   });
 
   it("tail <file> defaults to the last 10 lines", async () => {
