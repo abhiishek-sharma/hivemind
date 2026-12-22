@@ -369,10 +369,9 @@ export function parseCompiledBashCommand(cmd: string): CompiledSegment[] | null 
 
 function applyLineWindow(content: string, lineLimit: number, fromEnd: boolean): string {
   if (lineLimit <= 0) return content;
-  const trailingNewline = content.endsWith("\n");
-  const lines = (trailingNewline ? content.slice(0, -1) : content).split("\n");
-  const window = fromEnd ? lines.slice(-lineLimit) : lines.slice(0, lineLimit);
-  return window.join("\n") + (trailingNewline ? "\n" : "");
+  // Each line keeps its own newline, so only an unterminated last line lacks one.
+  const lines = content.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  return (fromEnd ? lines.slice(-lineLimit) : lines.slice(0, lineLimit)).join("");
 }
 
 function countLines(content: string): number {

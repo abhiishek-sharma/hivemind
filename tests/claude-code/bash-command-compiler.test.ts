@@ -315,7 +315,11 @@ describe("bash-command-compiler execution", () => {
     expect(await run("tail -n 2 /f", "a\nb\nc\nd")).toBe("c\nd");
     expect(await run("cat /f | tail -2", "a\nb\nc\nd\n")).toBe("c\nd\n");
     expect(await run("head -n 2 /f", "a\nb\nc\nd\n")).toBe("a\nb\n");
-    expect(await run("head -n 2 /f", "a\nb\nc\nd")).toBe("a\nb");
+    // head keeps the newline of the last line it selects, even when the file's own last line has none
+    expect(await run("head -n 2 /f", "a\nb\nc\nd")).toBe("a\nb\n");
+    expect(await run("head -n 9 /f", "a\nb")).toBe("a\nb");
+    expect(await run("tail -n 2 /f", "a\n\n")).toBe("a\n\n");
+    expect(await run("head -n 2 /f", "")).toBe("");
   });
 
   it("returns null when a required path is missing", async () => {
